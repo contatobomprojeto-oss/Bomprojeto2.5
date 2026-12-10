@@ -69,7 +69,8 @@ export function generatePixCopiaECola(
   pixKey?: string,
   merchantName?: string
 ): string {
-  const effectiveKey = (pixKey || '').trim() || 'henrique.ferrazms@gmail.com';
+  const effectiveKey = (pixKey || '').trim();
+  if (!effectiveKey) return '';
   return generatePixEmv({
     pixKey: effectiveKey,
     merchantName: merchantName || 'BOMPROJETO GESTAO',

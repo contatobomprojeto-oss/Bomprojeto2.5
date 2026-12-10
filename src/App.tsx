@@ -483,14 +483,19 @@ export default function App() {
     showToast(`Perspectiva alterada para: ${roleLabels[role]}`, 'info');
   };
 
-  const fetchTeamMembers = async () => {
+  const fetchTeamMembers = async (overrideEmail?: string) => {
     try {
-      const res = await fetch('/api/team');
+      const email = (overrideEmail || currentUser?.email || '').toLowerCase().trim();
+      if (!email) return;
+      const res = await fetch(`/api/team?userEmail=${encodeURIComponent(email)}`, {
+        headers: { 'x-user-email': email }
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.members) && data.members.length > 0) {
+          const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
           const sanitized = data.members.map((m: TeamMember) => 
-            m.email?.toLowerCase() === 'henrique.ferrazms@gmail.com' ? { ...m, role: 'ceo' as TeamRole } : m
+            !isOwner && m.role === 'admin' ? { ...m, role: 'ceo' as TeamRole } : m
           );
           setTeamMembers(sanitized);
         }
@@ -590,7 +595,7 @@ export default function App() {
       if (isSaasOwner(currentUser)) {
         setActiveView('admin_dashboard');
       } else {
-        showToast(`Ambiente restrito exclusivamente ao fundador (${SAAS_OWNER_EMAIL})`, 'info');
+        setActiveSidebarTab('painel');
         setActiveView('dashboard');
       }
     } else if (item === 'painel') {
@@ -953,13 +958,14 @@ export default function App() {
     showToast(`Configurações e Chave Pix salvas com sucesso!`, 'success');
   };
 
-  // Reset Geral de Dados (Exclusivo henrique.ferrazms@gmail.com)
+  // Reset Geral de Dados (Exclusivo do proprietário)
   const handleResetData = async () => {
+    if (!isSaasOwner(currentUser)) return;
     try {
       const res = await fetch('/api/admin/reset-data', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requesterEmail: currentUser?.email || 'henrique.ferrazms@gmail.com' })
+        body: JSON.stringify({ requesterEmail: currentUser?.email || '' })
       });
 
       if (res.ok) {
@@ -1211,7 +1217,8 @@ export default function App() {
 
   const handleOpenSupportAlertWhatsApp = (alert: SupportAlert) => {
     setSelectedProjectId(alert.projectId);
-    const draft = `Olá ${alert.clientName.split(' ')[0]}! Aqui é da Marcenaria Ferraz. Recebi sua notificação no sistema BOM Projeto: "${alert.message}". Como posso te ajudar agora a respeito da sua OS ${alert.projectCode}?`;
+    const companyName = currentWorkspace?.name || currentUser?.workshopName || 'nossa equipe';
+    const draft = `Olá ${alert.clientName.split(' ')[0]}! Aqui é da ${companyName}. Recebi sua notificação no sistema BOMProjeto: "${alert.message}". Como posso te ajudar agora a respeito da sua OS ${alert.projectCode}?`;
     setWhatsappDraft(draft);
     setActiveView('whatsapp_simulator');
   };
@@ -2116,7 +2123,18 @@ export default function App() {
   };
 
   const isTraditionalDashboard = activeView === 'dashboard' || activeView === 'admin_dashboard' || activeView === 'projects_finance' || activeView === 'ai_settings' || activeView === 'project_detail' || activeView === 'whatsapp_simulator' || activeView === 'retencao_pro';
-  const isFounder = isSaasOwner(currentUser) || currentTeamRole === 'admin' || currentUser?.role === 'admin';
+  const isFounder = isSaasOwner(currentUser);
+
+  // Impede qualquer usuário que não seja o proprietário de permanecer na rota de admin
+  useEffect(() => {
+    if (activeView === 'admin_dashboard' && !isFounder) {
+      setActiveView('dashboard');
+      setActiveSidebarTab('painel');
+      try {
+        window.history.replaceState(null, '', '/#painel');
+      } catch {}
+    }
+  }, [activeView, isFounder]);
 
   return (
     <div className="min-h-screen bg-[#fcf9f5] text-[#1c1c1a] antialiased">
@@ -2328,48 +2346,20 @@ export default function App() {
             />
 
             <main className="flex-1 p-3.5 sm:p-5 lg:p-7 max-w-7xl w-full mx-auto pb-24 md:pb-10 min-w-0">
-              {activeView === 'admin_dashboard' && (
-                isFounder ? (
-                  <AdminDashboardView
-                    projects={projects}
-                    workspaces={workspaces}
-                    currentWorkspace={currentWorkspace}
-                    currentUser={currentUser}
-                    onSelectProject={handleSelectProject}
-                    onOpenNewProject={() => setIsNewProjectOpen(true)}
-                    onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)}
-                    onResetData={handleResetData}
-                  />
-                ) : (
-                  <div className="bg-white rounded-3xl border border-[#e8e4dc] p-8 max-w-lg mx-auto my-12 text-center space-y-4 shadow-sm">
-                    <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto">
-                      <ShieldCheck className="w-6 h-6 text-amber-600" />
-                    </div>
-                    <h3 className="font-headline font-bold text-lg text-[#111111]">
-                      Ambiente Restrito do Administrador
-                    </h3>
-                    <p className="text-xs text-[#52524e] leading-relaxed">
-                      Este ambiente de gestão e telemetria do SaaS é exclusivo para o administrador (<strong>{SAAS_OWNER_EMAIL}</strong>).
-                    </p>
-                    <div className="flex items-center justify-center gap-2 pt-2">
-                      <button
-                        onClick={() => setIsLoginModalOpen(true)}
-                        className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition-colors cursor-pointer shadow-xs"
-                      >
-                        Entrar com Google
-                      </button>
-                      <button
-                        onClick={() => setActiveView('dashboard')}
-                        className="px-4 py-2.5 rounded-xl bg-slate-100 text-[#111111] text-xs font-bold hover:bg-slate-200 transition-colors cursor-pointer"
-                      >
-                        Voltar ao Painel
-                      </button>
-                    </div>
-                  </div>
-                )
+              {activeView === 'admin_dashboard' && isFounder && (
+                <AdminDashboardView
+                  projects={projects}
+                  workspaces={workspaces}
+                  currentWorkspace={currentWorkspace}
+                  currentUser={currentUser}
+                  onSelectProject={handleSelectProject}
+                  onOpenNewProject={() => setIsNewProjectOpen(true)}
+                  onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)}
+                  onResetData={handleResetData}
+                />
               )}
 
-              {activeView === 'dashboard' && (
+              {(activeView === 'dashboard' || (activeView === 'admin_dashboard' && !isFounder)) && (
                 <DashboardView
                   projects={projects.filter(p => 
                     !globalSearch || 
@@ -2435,7 +2425,8 @@ export default function App() {
                   onUpgradePlan={() => setIsSubscriptionModalOpen(true)}
                   onOpenWhatsappSimulator={() => {
                     if (currentProject) {
-                      setWhatsappDraft(`Olá ${currentProject.clientName.split(' ')[0]}! Aqui é da Marcenaria Ferraz. Como posso te ajudar hoje com a sua OS ${currentProject.code}?`);
+                      const companyName = currentWorkspace?.name || currentUser?.workshopName || 'nossa equipe';
+                      setWhatsappDraft(`Olá ${currentProject.clientName.split(' ')[0]}! Aqui é da ${companyName}. Como posso te ajudar hoje com a sua OS ${currentProject.code}?`);
                       setActiveView('whatsapp_simulator');
                     }
                   }}

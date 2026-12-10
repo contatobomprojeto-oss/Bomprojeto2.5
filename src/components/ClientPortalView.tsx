@@ -400,7 +400,7 @@ Status: Autenticado digitalmente pelo sistema BOMProjeto OS
               <div className="min-w-0">
                 <span className="text-[10px] text-white/60 uppercase tracking-wider block font-semibold">Empresa Responsável</span>
                 <span className="text-xs sm:text-sm font-bold text-white truncate block">
-                  {project.workspaceName || 'Marcenaria Ferraz & Design'}
+                  {project.workspaceName || 'Empresa Responsável'}
                 </span>
               </div>
             </div>
@@ -861,7 +861,7 @@ Status: Autenticado digitalmente pelo sistema BOMProjeto OS
           <div className="flex flex-col items-center justify-center gap-1.5 text-[11px] text-[#5F6368] pt-4 border-t border-[#E8EAED]">
             {showWorkshopFooterSignature && (
               <span className="text-xs font-bold text-[#202124]">
-                {project.workspaceName || 'Marcenaria Ferraz & Design'}
+                {project.workspaceName || 'Empresa Responsável'}
               </span>
             )}
             <span className="text-[10px] uppercase font-semibold tracking-wider text-[#9AA0A6]">

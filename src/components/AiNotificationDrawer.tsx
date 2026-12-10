@@ -26,7 +26,7 @@ export const AiNotificationDrawer: React.FC<AiNotificationDrawerProps> = ({
 }) => {
   if (!project) return null;
 
-  const workshopName = project.workspaceName || 'Marcenaria Ferraz';
+  const workshopName = project.workspaceName || 'Minha Empresa';
   const portalUrl = buildClientPortalUrl(project.id);
   const clientFirstName = project.clientName ? project.clientName.split(' ')[0] : 'Cliente';
 

@@ -79,7 +79,7 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
             </span>
           </div>
           <span className="font-semibold text-xs text-[#0F172A] truncate leading-tight">
-            {currentWorkspace?.name || 'Nexus Performance & Automações'}
+            {currentWorkspace?.name || 'Minha Empresa'}
           </span>
         </div>
 

@@ -1215,7 +1215,7 @@ export const AiCustomerServiceView: React.FC<AiCustomerServiceViewProps> = ({
                     )}
                   </div>
                   <p className="text-[11px] text-[#73736c] mt-0.5">
-                    Inclui assinatura "BOM Projeto - Marcenaria Ferraz" com link seguro de acompanhamento.
+                    Inclui assinatura "BOMProjeto - Sua Empresa" com link seguro de acompanhamento.
                   </p>
                 </div>
 

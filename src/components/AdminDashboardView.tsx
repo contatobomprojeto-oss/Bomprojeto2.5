@@ -486,17 +486,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   };
 
   if (!isSaasOwner(currentUser)) {
-    return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 text-center bg-white rounded-xl border border-[#E8EAED] m-6">
-        <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mb-3">
-          <ShieldCheck className="w-6 h-6" />
-        </div>
-        <h2 className="text-lg font-semibold text-[#202124]">Acesso Restrito ao Fundador</h2>
-        <p className="text-xs text-[#5F6368] max-w-md mt-1">
-          Este console de telemetria e métricas globais é reservado exclusivamente para henrique.ferrazms@gmail.com.
-        </p>
-      </div>
-    );
+    return null;
   }
 
   return (

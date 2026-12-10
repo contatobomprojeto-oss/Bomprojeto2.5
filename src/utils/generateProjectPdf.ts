@@ -247,7 +247,7 @@ export function generateProjectSummaryPdf(
   const stagesList: ProjectStage[] = project.stages && project.stages.length > 0
     ? project.stages
     : [
-        { id: '1', name: 'Projeto Executivo & Aprovação', description: 'Aprovação', status: 'completed' as const, date: '18 Set', notes: 'Aprovado digitalmente', completedBy: 'Henrique Ferraz', completedByRole: 'Administrador', completedAt: '18/09/2026 às 14:00' },
+        { id: '1', name: 'Projeto Executivo & Aprovação', description: 'Aprovação', status: 'completed' as const, date: '18 Set', notes: 'Aprovado digitalmente', completedBy: 'Responsável Técnico', completedByRole: 'Gestor', completedAt: '18/09/2026 às 14:00' },
         { id: '2', name: 'Medição Fina no Local', description: 'Medição', status: 'completed' as const, date: '19 Set', notes: 'Prumos validados a laser', completedBy: 'Carlos Marceneiro', completedByRole: 'Marceneiro', completedAt: '19/09/2026 às 10:30' },
         { id: '3', name: 'Corte CNC & Furação', description: 'Usinagem', status: 'current' as const, date: '25 Set', notes: 'Em usinagem' },
         { id: '4', name: 'Montagem em Bancada & Ajustes', description: 'Montagem', status: 'upcoming' as const, date: '05 Out', notes: 'Ferragens Blum' },
