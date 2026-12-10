@@ -1,16 +1,16 @@
 /**
  * @file authMiddleware.ts
- * @description Middleware de autenticação e verificação de sessão do Supabase executado
- * antes de carregar o componente App. Valida se o usuário está autenticado e se possui
- * workspace/tenant ativo, redirecionando para /login ou /onboarding se necessário.
+ * @description Middleware de autenticação e verificação de sessão do Firebase executado
+ * antes ou durante a inicialização da aplicação. Valida se o usuário está autenticado e
+ * se possui tenant ativo no Firestore, redirecionando para /login ou /onboarding se necessário.
  */
 
-import { Session, User } from '@supabase/supabase-js';
-import { supabase } from './supabaseClient';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { auth } from './firebaseClient';
+import { getUserPrimaryTenant } from './firebaseAuth';
 import { SAAS_OWNER_EMAIL } from '../types';
 
 export interface AuthMiddlewareResult {
-  session: Session | null;
   user: User | null;
   isAuthenticated: boolean;
   hasWorkspace: boolean;
@@ -18,91 +18,86 @@ export interface AuthMiddlewareResult {
   redirectRoute?: '/login' | '/onboarding' | '/dashboard' | '/admin';
 }
 
+function waitForInitialAuthUser(): Promise<User | null> {
+  if (auth.currentUser) return Promise.resolve(auth.currentUser);
+  return new Promise((resolve) => {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      unsubscribe();
+      resolve(u);
+    });
+  });
+}
+
 /**
- * Verifica o estado atual da sessão e do tenant no Supabase antes da montagem da aplicação.
+ * Verifica o estado atual da sessão e do tenant no Firebase antes da montagem da aplicação.
  */
 export async function verifyAuthAndTenantSession(): Promise<AuthMiddlewareResult> {
   try {
-    const { data: { session }, error } = await supabase.auth.getSession();
+    const user = await waitForInitialAuthUser();
 
-    if (error || !session || !session.user) {
-      // Limpeza de cache local de usuário não autenticado
+    if (!user) {
       try {
         localStorage.removeItem('bomprojeto_user');
         localStorage.removeItem('bomprojeto_user_email');
       } catch {}
 
       return {
-        session: null,
         user: null,
         isAuthenticated: false,
         hasWorkspace: false,
         isSuperAdmin: false,
-        redirectRoute: '/login'
+        redirectRoute: '/login',
       };
     }
 
-    const user = session.user;
     const email = (user.email || '').trim().toLowerCase();
-    const isSuperAdmin = email === SAAS_OWNER_EMAIL.toLowerCase();
+    const isSuperAdmin =
+      email === SAAS_OWNER_EMAIL.toLowerCase() && user.emailVerified === true;
 
-    // Se for o superadmin titular, possui acesso total imediato
     if (isSuperAdmin) {
       return {
-        session,
         user,
         isAuthenticated: true,
         hasWorkspace: true,
         isSuperAdmin: true,
-        redirectRoute: '/admin'
+        redirectRoute: '/admin',
       };
     }
 
-    // Para usuários regulares, verifica se possui associação a um tenant na tabela tenant_memberships
-    const { data: membership, error: membershipError } = await supabase
-      .from('tenant_memberships')
-      .select('tenant_id')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    const hasWorkspace = !membershipError && Boolean(membership?.tenant_id);
+    const primaryTenant = await getUserPrimaryTenant(user.uid);
+    const hasWorkspace = Boolean(primaryTenant?.id);
 
     if (!hasWorkspace) {
-      // Usuário autenticado mas sem workspace/tenant -> Redirecionar para onboarding
       return {
-        session,
         user,
         isAuthenticated: true,
         hasWorkspace: false,
         isSuperAdmin: false,
-        redirectRoute: '/onboarding'
+        redirectRoute: '/onboarding',
       };
     }
 
     return {
-      session,
       user,
       isAuthenticated: true,
       hasWorkspace: true,
       isSuperAdmin: false,
-      redirectRoute: '/dashboard'
+      redirectRoute: '/dashboard',
     };
-
   } catch (err) {
-    console.error('[AuthMiddleware] Erro ao verificar sessão:', err);
+    console.error('[AuthMiddleware] Erro ao verificar sessão Firebase:', err);
     return {
-      session: null,
       user: null,
       isAuthenticated: false,
       hasWorkspace: false,
       isSuperAdmin: false,
-      redirectRoute: '/login'
+      redirectRoute: '/login',
     };
   }
 }
 
 /**
- * Função utilitária para navegação baseada no middleware ao iniciar o app
+ * Função utilitária para navegação baseada no middleware ao iniciar o app.
  */
 export function applyAuthMiddlewareNavigation(result: AuthMiddlewareResult): void {
   if (typeof window === 'undefined') return;
@@ -110,7 +105,12 @@ export function applyAuthMiddlewareNavigation(result: AuthMiddlewareResult): voi
   const currentHash = window.location.hash;
 
   if (!result.isAuthenticated || result.redirectRoute === '/login') {
-    if (!currentHash.includes('login') && !currentHash.includes('landing') && !currentHash.includes('termos') && !currentHash.includes('privacidade')) {
+    if (
+      !currentHash.includes('login') &&
+      !currentHash.includes('landing') &&
+      !currentHash.includes('termos') &&
+      !currentHash.includes('privacidade')
+    ) {
       window.location.hash = '#landing';
     }
   } else if (result.redirectRoute === '/onboarding') {

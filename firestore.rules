@@ -1,0 +1,559 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVES & SECURITY HELPERS
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() &&
+        request.auth.token.email == 'henrique.ferrazms@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (Strict Types, Sizes, Keys, Identity Integrity)
+    // =========================================================================
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'plan', 'onboardingStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'role', 'teamRole', 'workshopName', 'phone',
+          'avatarUrl', 'plan', 'onboardingStatus', 'activeTenantId',
+          'pixKey', 'pixKeyType', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.role in ['admin', 'gestor', 'media_buyer', 'client'] &&
+        data.plan in ['free', 'start', 'escala'] &&
+        data.onboardingStatus in ['pending_onboarding', 'active'] &&
+        (!('teamRole' in data) || data.teamRole in ['ceo', 'admin', 'parceiro']) &&
+        (!('workshopName' in data) || (data.workshopName is string && data.workshopName.size() <= 150)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('activeTenantId' in data) || isValidId(data.activeTenantId)) &&
+        (!('pixKey' in data) || (data.pixKey is string && data.pixKey.size() <= 140)) &&
+        (!('pixKeyType' in data) || data.pixKeyType in ['cpf', 'cnpj', 'email', 'phone', 'random', 'custom']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data, tenantId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ownerEmail', 'name', 'slug', 'plan', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'ownerEmail', 'name', 'slug', 'plan', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == tenantId &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 180 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidId(data.slug) &&
+        data.plan in ['free', 'start', 'escala'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantMembership(data, tenantId) {
+      return data.keys().hasAll(['userId', 'tenantId', 'email', 'name', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'tenantId', 'email', 'name', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.role in ['ceo', 'admin', 'parceiro'] &&
+        data.status in ['active', 'invited'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ownerEmail', 'name', 'slug', 'segment', 'segmentLabel', 'type', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'ownerEmail', 'name', 'slug', 'segment', 'segmentLabel',
+          'type', 'city', 'state', 'phone', 'address', 'colorTheme', 'isDefault',
+          'activeProjectsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == workspaceId &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 180 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidId(data.slug) &&
+        data.segment in ['marketing_agency', 'ai_agency', 'media_buyer', 'projetos', 'outro'] &&
+        data.segmentLabel is string && data.segmentLabel.size() <= 100 &&
+        data.type in ['matriz', 'filial', 'segmento'] &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 100)) &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 40)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('colorTheme' in data) || (data.colorTheme is string && data.colorTheme.size() <= 40)) &&
+        (!('isDefault' in data) || data.isDefault is bool) &&
+        (!('activeProjectsCount' in data) || data.activeProjectsCount is number) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ownerEmail', 'code', 'clientName', 'title', 'status', 'progressPercent', 'totalValue', 'isDeleted', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'ownerEmail', 'workspaceId', 'workspaceName', 'code',
+          'clientName', 'clientPhone', 'title', 'category', 'templateId',
+          'industrySector', 'unit', 'status', 'isDeleted', 'deletedAt',
+          'deletedBy', 'previousStatus', 'currentStage', 'progressPercent',
+          'deliveryDate', 'contractDate', 'totalValue', 'pixKey', 'pixKeyType',
+          'billingNotificationsEnabled', 'lastInteractionText', 'lastInteractionDate',
+          'lastInteractionType', 'daysWithoutUpdate', 'needsAttention',
+          'installments', 'stages', 'updates', 'documents', 'roomDetails',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == projectId &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 180 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 150 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.status in ['proposta_aprovada', 'em_andamento', 'atencao', 'concluido', 'excluido'] &&
+        data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        data.totalValue is number && data.totalValue >= 0 &&
+        data.isDeleted is bool &&
+        (!('workspaceId' in data) || isValidId(data.workspaceId)) &&
+        (!('workspaceName' in data) || (data.workspaceName is string && data.workspaceName.size() <= 120)) &&
+        (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 40)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+        (!('templateId' in data) || (data.templateId is string && data.templateId.size() <= 128)) &&
+        (!('industrySector' in data) || (data.industrySector is string && data.industrySector.size() <= 80)) &&
+        (!('unit' in data) || (data.unit is string && data.unit.size() <= 80)) &&
+        (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 60)) &&
+        (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 180)) &&
+        (!('previousStatus' in data) || data.previousStatus in ['proposta_aprovada', 'em_andamento', 'atencao', 'concluido']) &&
+        (!('currentStage' in data) || (data.currentStage is string && data.currentStage.size() <= 120)) &&
+        (!('deliveryDate' in data) || (data.deliveryDate is string && data.deliveryDate.size() <= 40)) &&
+        (!('contractDate' in data) || (data.contractDate is string && data.contractDate.size() <= 40)) &&
+        (!('pixKey' in data) || (data.pixKey is string && data.pixKey.size() <= 140)) &&
+        (!('pixKeyType' in data) || data.pixKeyType in ['cpf', 'cnpj', 'email', 'phone', 'random', 'custom']) &&
+        (!('billingNotificationsEnabled' in data) || data.billingNotificationsEnabled is bool) &&
+        (!('lastInteractionText' in data) || (data.lastInteractionText is string && data.lastInteractionText.size() <= 500)) &&
+        (!('lastInteractionDate' in data) || (data.lastInteractionDate is string && data.lastInteractionDate.size() <= 60)) &&
+        (!('lastInteractionType' in data) || data.lastInteractionType in ['whatsapp', 'balcao', 'telefone']) &&
+        (!('daysWithoutUpdate' in data) || data.daysWithoutUpdate is number) &&
+        (!('needsAttention' in data) || data.needsAttention is bool) &&
+        (!('installments' in data) || (data.installments is list && data.installments.size() <= 24)) &&
+        (!('stages' in data) || (data.stages is list && data.stages.size() <= 30)) &&
+        (!('updates' in data) || (data.updates is list && data.updates.size() <= 50)) &&
+        (!('documents' in data) || (data.documents is list && data.documents.size() <= 30)) &&
+        (!('roomDetails' in data) || data.roomDetails is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectStage(data, projectId, stageId) {
+      return data.keys().hasAll(['id', 'projectId', 'name', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'projectId', 'stageNumber', 'name', 'description', 'status', 'actionType', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == stageId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.status in ['completed', 'current', 'upcoming'] &&
+        (!('stageNumber' in data) || data.stageNumber is number) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('actionType' in data) || (data.actionType is string && data.actionType.size() <= 60)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectUpdate(data, projectId, updateId) {
+      return data.keys().hasAll(['id', 'projectId', 'author', 'message', 'whatsappSent', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'projectId', 'author', 'role', 'stageId', 'stageName', 'message', 'whatsappSent', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == updateId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        data.author is string && data.author.size() >= 1 && data.author.size() <= 120 &&
+        (!('role' in data) || (data.role is string && data.role.size() <= 60)) &&
+        (!('stageId' in data) || (data.stageId is string && data.stageId.size() <= 128)) &&
+        (!('stageName' in data) || (data.stageName is string && data.stageName.size() <= 120)) &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+        data.whatsappSent is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupportAlert(data, alertId) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'projectCode', 'clientName', 'message', 'isRead', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'projectId', 'projectCode', 'clientName', 'clientPhone', 'message', 'timestamp', 'date', 'isRead', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == alertId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.projectId) &&
+        data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 150 &&
+        (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 40)) &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 60)) &&
+        (!('date' in data) || (data.date is string && data.date.size() <= 40)) &&
+        data.isRead is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH RULES
+    // =========================================================================
+
+    // 1. Admins marker collection (Read-only for owner/admin, no client writes)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // 2. User Profiles (PII Isolated: strict owner-only or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isBootstrappedAdmin() ||
+          (incoming().role != 'admin' && incoming().plan == 'free' && (!('teamRole' in incoming()) || incoming().teamRole != 'admin'))
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().plan == existing().plan &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'workshopName', 'phone', 'avatarUrl', 'onboardingStatus',
+              'activeTenantId', 'pixKey', 'pixKeyType', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Tenants & Memberships (Master Gate)
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(tenantId) &&
+        isValidTenant(incoming(), tenantId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().plan == 'free');
+
+      allow update: if isVerified() &&
+        isValidId(tenantId) &&
+        isValidTenant(incoming(), tenantId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().plan == existing().plan &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(tenantId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /memberships/{memberId} {
+        allow get: if isValidId(tenantId) && isValidId(memberId) && isSignedIn() && (
+          isAdmin() ||
+          existing().userId == request.auth.uid ||
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          existing().userId == request.auth.uid ||
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid
+        );
+
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidTenantMembership(incoming(), tenantId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidTenantMembership(incoming(), tenantId) &&
+          incoming().userId == existing().userId &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(memberId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid
+        );
+      }
+    }
+
+    // 4. Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'slug', 'segment', 'segmentLabel', 'type', 'city',
+              'state', 'phone', 'address', 'colorTheme', 'isDefault',
+              'activeProjectsCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Projects & Subcollections (Stages, Updates)
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'concluido' &&
+            (
+              // Action 1: Stage & progress update
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'currentStage', 'progressPercent', 'stages', 'updates',
+                'lastInteractionText', 'lastInteractionDate', 'lastInteractionType',
+                'daysWithoutUpdate', 'needsAttention', 'updatedAt'
+              ]) ||
+              // Action 2: Financial & Pix schedule update
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'totalValue', 'installments', 'pixKey', 'pixKeyType',
+                'billingNotificationsEnabled', 'updatedAt'
+              ]) ||
+              // Action 3: Details, documents & soft delete / restore
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'clientName', 'clientPhone', 'title', 'category', 'workspaceId',
+                'workspaceName', 'deliveryDate', 'contractDate', 'roomDetails',
+                'documents', 'isDeleted', 'deletedAt', 'deletedBy',
+                'previousStatus', 'status', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /stages/{stageId} {
+        allow get: if isValidId(projectId) && isValidId(stageId) && isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+
+        allow create: if isVerified() &&
+          isValidId(projectId) &&
+          isValidId(stageId) &&
+          isValidProjectStage(incoming(), projectId, stageId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isVerified() &&
+          isValidId(projectId) &&
+          isValidId(stageId) &&
+          isValidProjectStage(incoming(), projectId, stageId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['stageNumber', 'name', 'description', 'status', 'actionType', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(stageId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+      }
+
+      match /updates/{updateId} {
+        allow get: if isValidId(projectId) && isValidId(updateId) && isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+
+        allow create: if isVerified() &&
+          isValidId(projectId) &&
+          isValidId(updateId) &&
+          isValidProjectUpdate(incoming(), projectId, updateId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerified() && isValidId(projectId) && isValidId(updateId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid
+        );
+      }
+    }
+
+    // 6. Support Alerts
+    match /support_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(alertId) &&
+        isValidSupportAlert(incoming(), alertId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if isVerified() &&
+        isValidId(alertId) &&
+        isValidSupportAlert(incoming(), alertId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(alertId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

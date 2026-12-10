@@ -97,7 +97,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'projetos_finance'
   );
   const maxWorkspaces = plan === 'escala' ? 6 : plan === 'start' ? 3 : 1;
-  const isFounder = isSaasOwner(currentUser) || currentRole === 'admin' || currentUser?.role === 'admin';
+  const isFounder = isSaasOwner(currentUser);
 
   // Keyboard shortcut: Alt+M to toggle sidebar collapse
   useEffect(() => {

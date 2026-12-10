@@ -3948,6 +3948,112 @@ app.use('/api', (err: any, req: express.Request, res: express.Response, next: ex
   });
 });
 
+// 14.9. OAuth Callback Route (Google / Supabase Auth Popup & Redirect Handler)
+app.get(['/auth/callback', '/auth/callback/'], (req, res) => {
+  res.set({
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store, must-revalidate'
+  });
+  res.send(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Autenticando — BOMProjeto</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F8F9FA;
+      color: #0F172A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      text-align: center;
+    }
+    .card {
+      background: #FFFFFF;
+      border: 1px solid #EAECEF;
+      border-radius: 20px;
+      padding: 32px 24px;
+      max-width: 360px;
+      width: 100%;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.06);
+    }
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid #E2E8F0;
+      border-top-color: #0F172A;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 16px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h2 { font-size: 16px; margin: 0 0 8px; font-weight: 700; }
+    p { font-size: 12px; color: #64748B; margin: 0; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="spinner"></div>
+    <h2>Concluindo login com o Google...</h2>
+    <p>Validando sua conta no BOMProjeto. Esta janela será fechada automaticamente.</p>
+  </div>
+  <script>
+    (function() {
+      var hash = window.location.hash || '';
+      var search = window.location.search || '';
+      var payload = {
+        type: 'BOMPROJETO_SUPABASE_OAUTH_CALLBACK',
+        hash: hash,
+        search: search,
+        href: window.location.href,
+        timestamp: Date.now()
+      };
+
+      var notifiedOpener = false;
+
+      // 1. Notificar via BroadcastChannel (funciona mesmo se COOP do Google limpar window.opener)
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          var bc = new BroadcastChannel('bomprojeto_oauth_channel');
+          bc.postMessage(payload);
+          notifiedOpener = true;
+        }
+      } catch (e) {}
+
+      // 2. Persistir no localStorage para disparar evento 'storage' na aba/iframe principal
+      try {
+        localStorage.setItem('bomprojeto_oauth_callback_payload', JSON.stringify(payload));
+      } catch (e) {}
+
+      // 3. Notificar via window.opener.postMessage
+      try {
+        if (window.opener && window.opener !== window) {
+          window.opener.postMessage(payload, '*');
+          notifiedOpener = true;
+        }
+      } catch (e) {}
+
+      // Se foi aberto como popup, tenta fechar a janela
+      if (window.opener || window.name === 'bomprojeto_google_oauth') {
+        setTimeout(function() {
+          window.close();
+        }, 250);
+      } else {
+        // Fluxo de redirecionamento em aba principal: encaminha para a raiz preservando tokens/code
+        var cleanHash = hash.replace(/^#(painel|dashboard)#/, '#');
+        window.location.replace('/' + search + cleanHash);
+      }
+    })();
+  </script>
+</body>
+</html>`);
+});
+
 // 15. Dynamic Open Graph Card Generation (PNG) for Social Sharing Preview
 app.get(['/api/og/acompanhar/:id', '/api/og/portal/:id', '/api/og/:id'], async (req, res) => {
   try {

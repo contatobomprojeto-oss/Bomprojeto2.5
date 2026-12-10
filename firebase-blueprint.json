@@ -1,0 +1,672 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and SaaS role configuration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "User full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address.",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "gestor", "media_buyer", "client"],
+          "description": "Operational role in the app."
+        },
+        "teamRole": {
+          "type": "string",
+          "enum": ["ceo", "admin", "parceiro"],
+          "description": "Team RBAC role."
+        },
+        "workshopName": {
+          "type": "string",
+          "description": "Company or agency name.",
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact phone number.",
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Avatar photo URL.",
+          "maxLength": 500
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "start", "escala"],
+          "description": "Active subscription plan."
+        },
+        "onboardingStatus": {
+          "type": "string",
+          "enum": ["pending_onboarding", "active"],
+          "description": "User onboarding completion status."
+        },
+        "activeTenantId": {
+          "type": "string",
+          "description": "Primary tenant identifier.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pixKey": {
+          "type": "string",
+          "description": "Default Pix key.",
+          "maxLength": 140
+        },
+        "pixKeyType": {
+          "type": "string",
+          "enum": ["cpf", "cnpj", "email", "phone", "random", "custom"],
+          "description": "Type of Pix key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "name", "email", "role", "plan", "onboardingStatus", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Restricted marker document identifying platform superadmins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Organization or multi-tenant workspace container.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "start", "escala"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "ownerEmail", "name", "slug", "plan", "createdAt", "updatedAt"]
+    },
+    "TenantMembership": {
+      "title": "TenantMembership",
+      "description": "User membership link inside a tenant.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ceo", "admin", "parceiro"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "invited"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "tenantId", "email", "name", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Operational workspace or unit belonging to a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "segment": {
+          "type": "string",
+          "enum": ["marketing_agency", "ai_agency", "media_buyer", "projetos", "outro"]
+        },
+        "segmentLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["matriz", "filial", "segmento"]
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "colorTheme": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "activeProjectsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "ownerEmail", "name", "slug", "segment", "segmentLabel", "type", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Client project / service order managed in BomProjeto.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "templateId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "industrySector": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["proposta_aprovada", "em_andamento", "atencao", "concluido", "excluido"]
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "previousStatus": {
+          "type": "string",
+          "enum": ["proposta_aprovada", "em_andamento", "atencao", "concluido"]
+        },
+        "currentStage": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "progressPercent": {
+          "type": "number"
+        },
+        "deliveryDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "contractDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "totalValue": {
+          "type": "number"
+        },
+        "pixKey": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "pixKeyType": {
+          "type": "string",
+          "enum": ["cpf", "cnpj", "email", "phone", "random", "custom"]
+        },
+        "billingNotificationsEnabled": {
+          "type": "boolean"
+        },
+        "lastInteractionText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastInteractionDate": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "lastInteractionType": {
+          "type": "string",
+          "enum": ["whatsapp", "balcao", "telefone"]
+        },
+        "daysWithoutUpdate": {
+          "type": "number"
+        },
+        "needsAttention": {
+          "type": "boolean"
+        },
+        "installments": {
+          "type": "array",
+          "description": "Bounded payment installments list (max 24)."
+        },
+        "stages": {
+          "type": "array",
+          "description": "Bounded project stages list (max 30)."
+        },
+        "updates": {
+          "type": "array",
+          "description": "Bounded project timeline updates list (max 50)."
+        },
+        "documents": {
+          "type": "array",
+          "description": "Bounded project documents list (max 30)."
+        },
+        "roomDetails": {
+          "type": "object",
+          "description": "Optional technical specification map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "ownerEmail", "code", "clientName", "title", "status", "progressPercent", "totalValue", "isDeleted", "createdAt", "updatedAt"]
+    },
+    "ProjectStage": {
+      "title": "ProjectStage",
+      "description": "Execution stage subcollection item under a project.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageNumber": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "current", "upcoming"]
+        },
+        "actionType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "projectId", "name", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectUpdate": {
+      "title": "ProjectUpdate",
+      "description": "Timeline update log subcollection item under a project.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "stageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "stageName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "whatsappSent": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "projectId", "author", "message", "whatsappSent", "createdAt"]
+    },
+    "SupportAlert": {
+      "title": "SupportAlert",
+      "description": "Client support notification alert tied to a project owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "projectId", "projectCode", "clientName", "message", "isRead", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profiles isolated per authenticated user."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminMarker"
+      },
+      "description": "Platform superadmin role lookup documents."
+    },
+    "/tenants/{tenantId}": {
+      "schema": {
+        "$ref": "#/entities/Tenant"
+      },
+      "description": "Multi-tenant organizations created by users during onboarding."
+    },
+    "/tenants/{tenantId}/memberships/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/TenantMembership"
+      },
+      "description": "Tenant membership and role records."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": {
+        "$ref": "#/entities/Workspace"
+      },
+      "description": "Workspaces owned and managed by a user."
+    },
+    "/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/Project"
+      },
+      "description": "Client projects and service orders scoped to ownerId."
+    },
+    "/projects/{projectId}/stages/{stageId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectStage"
+      },
+      "description": "Structured execution stages belonging to a project."
+    },
+    "/projects/{projectId}/updates/{updateId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectUpdate"
+      },
+      "description": "Timeline updates and media logs belonging to a project."
+    },
+    "/support_alerts/{alertId}": {
+      "schema": {
+        "$ref": "#/entities/SupportAlert"
+      },
+      "description": "Support notifications routed to the project owner."
+    }
+  }
+}

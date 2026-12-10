@@ -70,7 +70,7 @@ import { BudgetHistoryModal } from './BudgetHistoryModal';
 import { ProjectSummaryPdfModal } from './ProjectSummaryPdfModal';
 import { buildClientPortalUrl } from '../utils/portalUrl';
 import { validateDateFormat } from '../utils/apiValidator';
-import { uploadProjectPhoto } from '../lib/supabaseStorage';
+import { uploadProjectPhoto } from '../lib/firebaseStorage';
 import { buildClientPixDetails, PixDetails, detectPixKeyType } from '../utils/pixService';
 import { useFinancialPrivacy } from '../hooks/useFinancialPrivacy';
 import { FinancialPrivacyToggle } from './FinancialPrivacyToggle';

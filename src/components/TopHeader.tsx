@@ -136,16 +136,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     setUnreadCount(0);
   };
 
-  const isFounder = isSaasOwner(currentUser) || currentRole === 'admin' || currentUser?.role === 'admin';
-  const userName = currentUser?.name || (currentUser ? 'Gestor' : 'Henrique Ferraz (Admin)');
+  const isFounder = isSaasOwner(currentUser);
+  const userName = currentUser?.name || currentUser?.email || 'Minha Conta';
   const roleLabel = currentRole === 'ceo' 
     ? 'CEO (Acesso Total)' 
     : currentRole === 'admin' 
-    ? 'Administrador' 
+    ? 'Gestor' 
     : 'Parceiro (Restrito)';
   const userRole = currentUser?.role === 'client' 
     ? 'Cliente' 
-    : (isFounder ? 'Administrador • Acesso Total' : (currentUser ? roleLabel : 'Administrador'));
+    : (isFounder ? 'Administrador • Acesso Total' : (currentUser ? roleLabel : 'Visitante'));
 
   return (
     <header className="h-16 bg-white border-b border-[#EAECEF] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 select-none shadow-2xs">
@@ -301,7 +301,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
 
             {/* Botão de Acesso Direto à Área de Admin no TopHeader */}
-            {onOpenAdminDashboard && (
+            {isFounder && onOpenAdminDashboard && (
               <button
                 type="button"
                 id="top-header-admin-btn"
@@ -597,7 +597,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
 
               <div className="space-y-0.5">
-                {onOpenAdminDashboard && (
+                {isFounder && onOpenAdminDashboard && (
                   <button
                     onClick={onOpenAdminDashboard}
                     className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-indigo-900 bg-indigo-50 hover:bg-indigo-100 transition-colors text-left cursor-pointer border border-indigo-200"

@@ -9,8 +9,8 @@ import {
   ArrowRight,
   CheckCircle2
 } from 'lucide-react';
-import { UserProfile, ActiveView } from '../types';
-import { signInWithGoogle } from '../lib/supabaseAuth';
+import { UserProfile, ActiveView, SAAS_OWNER_EMAIL } from '../types';
+import { signInWithGoogle } from '../lib/firebaseAuth';
 import { BrandLogo } from './BrandLogo';
 import { trackLeadConversion } from '../utils/gtmAnalytics';
 
@@ -43,8 +43,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const handleOAuthError = (e: Event) => {
+      const customEv = e as CustomEvent<{ message?: string }>;
+      if (customEv.detail?.message) {
+        setErrorMsg(customEv.detail.message);
+        setIsLoading(false);
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('bomprojeto:oauth-error', handleOAuthError);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('bomprojeto:oauth-error', handleOAuthError);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -71,7 +82,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }, 300);
   };
 
-  // Login Oficial com Google OAuth (Único Método de Autenticação)
+  // Login Oficial com Google OAuth (Firebase Authentication)
   const handleGoogleLogin = async (role: 'gestor' | 'client') => {
     setIsLoading(true);
     setErrorMsg('');
@@ -84,10 +95,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
 
       trackLeadConversion(role === 'gestor' ? 'cadastro_google_gestor' : 'acesso_google_cliente');
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://bomprojeto.com';
-      await signInWithGoogle(`${origin}/#painel`);
+      const userProfile = await signInWithGoogle();
+      const isOwner = userProfile.email.toLowerCase().trim() === SAAS_OWNER_EMAIL.toLowerCase();
+      onLoginSuccess(userProfile, isOwner ? 'admin_dashboard' : 'dashboard');
+      onClose();
     } catch (err: any) {
-      console.warn('[Supabase Google Auth Notice]:', err?.message || err);
+      console.warn('[Firebase Google Auth Notice]:', err?.message || err);
       setErrorMsg(err?.message || 'Falha ao autenticar com o Google. Por favor, tente novamente.');
     } finally {
       setIsLoading(false);

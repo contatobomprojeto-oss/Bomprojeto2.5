@@ -1,19 +1,25 @@
 /**
  * @file AuthProvider.tsx
- * @description Provedor de Autenticação com Máquina de Estados Determinística (Post-Login / Sign Up),
- * isolamento estrito de tenants, prevenção de vazamento de dados e verificação de superadmin.
+ * @description Provedor de Autenticação com Firebase Auth + Firestore, máquina de estados
+ * determinística (Post-Login / Sign Up), isolamento estrito de tenants e verificação de superadmin.
  */
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { Session, User } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabaseClient';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../lib/firebaseClient';
+import {
+  syncUserProfileInFirestore,
+  getUserPrimaryTenant,
+  signInWithGoogle as firebaseSignInWithGoogle,
+  signOutFirebase,
+} from '../lib/firebaseAuth';
 import { UserProfile, SAAS_OWNER_EMAIL } from '../types';
 
-export type AuthRoutingState = 
-  | 'LOADING' 
-  | 'UNAUTHENTICATED' 
-  | 'NEEDS_ONBOARDING' 
-  | 'AUTHENTICATED' 
+export type AuthRoutingState =
+  | 'LOADING'
+  | 'UNAUTHENTICATED'
+  | 'NEEDS_ONBOARDING'
+  | 'AUTHENTICATED'
   | 'SUPERADMIN';
 
 interface TenantInfo {
@@ -24,7 +30,7 @@ interface TenantInfo {
 }
 
 interface AuthContextType {
-  session: Session | null;
+  authReady: boolean;
   user: User | null;
   userProfile: UserProfile | null;
   tenant: TenantInfo | null;
@@ -38,103 +44,75 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [routingState, setRoutingState] = useState<AuthRoutingState>('LOADING');
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Função robusta para buscar perfil e tenant associado no Supabase de forma segura
   const resolveUserTenantAndState = useCallback(async (activeUser: User) => {
     try {
       const email = (activeUser.email || '').trim().toLowerCase();
-      const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
+      const isOwner =
+        email === SAAS_OWNER_EMAIL.toLowerCase() && activeUser.emailVerified === true;
 
-      // 1. Busca perfil na tabela profiles
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', activeUser.id)
-        .maybeSingle();
+      const { profile, onboardingStatus } = await syncUserProfileInFirestore(activeUser);
 
-      if (profileError) {
-        console.warn('[AuthProvider] Erro ao buscar profile:', profileError.message);
-      }
-
-      // Se for superadmin oficial (henrique.ferrazms@gmail.com)
-      if (isOwner || profileData?.is_superadmin) {
-        const adminProfile: UserProfile = {
-          id: activeUser.id,
-          name: profileData?.full_name || activeUser.user_metadata?.name || 'Henrique Ferraz',
-          email: email,
+      // Caso 4: Usuário Administrador da Plataforma (Superadmin)
+      if (isOwner) {
+        setUserProfile({
+          ...profile,
           role: 'admin',
           teamRole: 'admin',
           plan: 'escala',
-          workshopName: 'Gestão de Projetos Integrada',
-          avatarUrl: profileData?.avatar_url || activeUser.user_metadata?.avatar_url
-        };
-        setUserProfile(adminProfile);
+        });
         setTenant({
           id: 'tenant-superadmin-matriz',
           name: 'Matriz Superadmin',
           slug: 'matriz-superadmin',
-          role: 'admin'
+          role: 'admin',
         });
         setRoutingState('SUPERADMIN');
+        setAuthReady(true);
         setIsLoading(false);
         return;
       }
 
-      // 2. Busca associação de tenant (tenant_memberships)
-      const { data: membershipData, error: membershipError } = await supabase
-        .from('tenant_memberships')
-        .select('tenant_id, role, tenants(id, name, slug, plan)')
-        .eq('user_id', activeUser.id)
-        .maybeSingle();
+      // Caso 2 vs Caso 3: Verifica Tenant associado no Firestore
+      const primaryTenant = await getUserPrimaryTenant(activeUser.uid);
 
-      if (membershipError || !membershipData || !membershipData.tenants) {
-        // Caso 2: Novo Cadastro (Sign Up confirmado, mas SEM Tenant associado) -> NEEDS_ONBOARDING
-        setUserProfile({
-          id: activeUser.id,
-          name: profileData?.full_name || activeUser.user_metadata?.name || 'Novo Usuário',
-          email: email,
-          role: 'media_buyer',
-          teamRole: 'ceo',
-          plan: 'free',
-          workshopName: ''
-        });
+      if (!primaryTenant && onboardingStatus === 'pending_onboarding') {
+        setUserProfile(profile);
         setTenant(null);
         setRoutingState('NEEDS_ONBOARDING');
+        setAuthReady(true);
         setIsLoading(false);
         return;
       }
 
-      // Caso 3: Usuário Cadastrado com Tenant Ativo (Cliente Regular)
-      const tenantRecord: any = membershipData.tenants;
-      const regularProfile: UserProfile = {
-        id: activeUser.id,
-        name: profileData?.full_name || activeUser.user_metadata?.name || 'Gestor',
-        email: email,
-        role: membershipData.role === 'admin' ? 'admin' : 'media_buyer',
-        teamRole: membershipData.role as any || 'ceo',
-        plan: tenantRecord.plan || 'start',
-        workshopName: tenantRecord.name
-      };
-
-      setUserProfile(regularProfile);
-      setTenant({
-        id: tenantRecord.id,
-        name: tenantRecord.name,
-        slug: tenantRecord.slug,
-        role: membershipData.role
+      setUserProfile({
+        ...profile,
+        workshopName: primaryTenant?.name || profile.workshopName,
+        plan: (primaryTenant?.plan as any) || profile.plan || 'free',
       });
+      setTenant(
+        primaryTenant
+          ? {
+              id: primaryTenant.id,
+              name: primaryTenant.name,
+              slug: primaryTenant.slug,
+              role: profile.teamRole || 'ceo',
+            }
+          : null
+      );
       setRoutingState('AUTHENTICATED');
+      setAuthReady(true);
       setIsLoading(false);
-
     } catch (err) {
       console.error('[AuthProvider] Falha na resolução de estado do usuário:', err);
       setRoutingState('UNAUTHENTICATED');
+      setAuthReady(true);
       setIsLoading(false);
     }
   }, []);
@@ -145,111 +123,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Inicialização e Monitoramento de Sessão com Supabase Auth
   useEffect(() => {
     let isMounted = true;
 
-    async function initSession() {
-      try {
-        setIsLoading(true);
-        const { data: { session: currentSession }, error } = await supabase.auth.getSession();
-        
-        if (error) throw error;
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!isMounted) return;
 
-        if (!isMounted) return;
-
-        if (currentSession?.user) {
-          setSession(currentSession);
-          setUser(currentSession.user);
-          await resolveUserTenantAndState(currentSession.user);
-        } else {
-          setSession(null);
-          setUser(null);
-          setUserProfile(null);
-          setTenant(null);
-          setRoutingState('UNAUTHENTICATED');
-          setIsLoading(false);
-        }
-      } catch (err) {
-        console.error('[AuthProvider] Erro ao carregar sessão inicial:', err);
-        if (isMounted) {
-          setSession(null);
-          setUser(null);
-          setUserProfile(null);
-          setTenant(null);
-          setRoutingState('UNAUTHENTICATED');
-          setIsLoading(false);
-        }
+      if (fbUser) {
+        setUser(fbUser);
+        await resolveUserTenantAndState(fbUser);
+      } else {
+        setUser(null);
+        setUserProfile(null);
+        setTenant(null);
+        setRoutingState('UNAUTHENTICATED');
+        setAuthReady(true);
+        setIsLoading(false);
       }
-    }
-
-    initSession();
-
-    // Listener para mudanças de estado de autenticação (onAuthStateChange)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
-        if (!isMounted) return;
-
-        setSession(newSession);
-        if (newSession?.user) {
-          setUser(newSession.user);
-          await resolveUserTenantAndState(newSession.user);
-        } else {
-          setUser(null);
-          setUserProfile(null);
-          setTenant(null);
-          setRoutingState('UNAUTHENTICATED');
-          setIsLoading(false);
-        }
-      }
-    );
+    });
 
     return () => {
       isMounted = false;
-      subscription.unsubscribe();
+      unsubscribe();
     };
   }, [resolveUserTenantAndState]);
 
-  // Ações de Autenticação
   const signInWithGoogle = async () => {
-    try {
-      const origin = window.location.origin;
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${origin}/#dashboard`,
-          queryParams: {
-            prompt: 'select_account',
-            access_type: 'offline'
-          }
-        }
-      });
-      if (error) throw error;
-    } catch (err) {
-      console.error('[Google OAuth Error]:', err);
-      throw err;
-    }
+    await firebaseSignInWithGoogle();
   };
 
   const signOut = async () => {
     try {
-      // 1. Limpeza total de variáveis locais, caches e storage antes de chamar logout do Supabase
       try {
         localStorage.clear();
         sessionStorage.clear();
       } catch {}
 
-      await supabase.auth.signOut();
-      
-      setSession(null);
+      await signOutFirebase();
+
       setUser(null);
       setUserProfile(null);
       setTenant(null);
       setRoutingState('UNAUTHENTICATED');
       setIsLoading(false);
 
-      // Redireciona para login / raiz
-      window.location.hash = '#landing';
+      if (typeof window !== 'undefined') {
+        window.location.hash = '#landing';
+      }
     } catch (err) {
       console.error('[SignOut Error]:', err);
     }
@@ -258,7 +178,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <AuthContext.Provider
       value={{
-        session,
+        authReady,
         user,
         userProfile,
         tenant,
@@ -266,7 +186,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         signInWithGoogle,
         signOut,
-        refreshTenantContext
+        refreshTenantContext,
       }}
     >
       {children}

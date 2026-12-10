@@ -1,7 +1,8 @@
-import { supabase } from './supabaseClient';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { storage } from './firebaseClient';
 
 /**
- * Comprime uma imagem no lado do cliente antes de enviar ao Storage.
+ * Comprime uma imagem no lado do cliente antes de enviar ao Firebase Storage.
  * Reduz fotos de smartphone de 10MB+ para ~350KB-600KB em WebP/JPEG,
  * otimizando o consumo de banda e agilizando envios por WhatsApp.
  */
@@ -61,7 +62,7 @@ export async function compressImage(file: File, maxDimension = 1920, quality = 0
 }
 
 /**
- * Converte um arquivo/Blob em Data URL (base64) para fallback imediato
+ * Converte um arquivo/Blob em Data URL (base64) para fallback imediato.
  */
 export function fileToDataUrl(file: Blob | File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -73,9 +74,8 @@ export function fileToDataUrl(file: Blob | File): Promise<string> {
 }
 
 /**
- * Faz upload de foto/anexo de projeto no Supabase Storage.
- * Se o bucket 'project-photos' não estiver criado ou houver restrição,
- * faz fallback elegante e transparente para Data URL sem interromper o usuário.
+ * Faz upload de foto/anexo de projeto no Firebase Storage.
+ * Caso haja restrição de bucket/CORS, realiza fallback elegante para Data URL comprimida.
  */
 export async function uploadProjectPhoto(
   projectId: string,
@@ -85,45 +85,35 @@ export async function uploadProjectPhoto(
   try {
     if (onProgress) onProgress(20);
 
-    // 1. Otimizar imagem
     const compressedBlob = await compressImage(file);
     if (onProgress) onProgress(45);
 
-    const cleanProject = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const cleanProject = projectId.replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
     const cleanName = file.name.replace(/[^a-zA-Z0-9_.-]/g, '_');
     const timestamp = Date.now();
-    const filePath = `projects/${cleanProject}/${timestamp}_${cleanName}`;
+    const filePath = `project-photos/${cleanProject}/${timestamp}_${cleanName}`;
 
     if (onProgress) onProgress(65);
 
-    // 2. Tentar upload no Supabase Storage
     try {
-      const { data, error } = await supabase.storage
-        .from('project-photos')
-        .upload(filePath, compressedBlob, {
-          contentType: compressedBlob.type || 'image/webp',
-          upsert: true,
-        });
+      const storageRef = ref(storage, filePath);
+      const snapshot = await uploadBytes(storageRef, compressedBlob, {
+        contentType: compressedBlob.type || 'image/webp',
+      });
+      const downloadUrl = await getDownloadURL(snapshot.ref);
 
-      if (!error && data?.path) {
-        const { data: publicUrlData } = supabase.storage
-          .from('project-photos')
-          .getPublicUrl(data.path);
-
-        if (publicUrlData?.publicUrl) {
-          if (onProgress) onProgress(100);
-          return {
-            url: publicUrlData.publicUrl,
-            path: data.path,
-            name: file.name,
-          };
-        }
+      if (downloadUrl) {
+        if (onProgress) onProgress(100);
+        return {
+          url: downloadUrl,
+          path: filePath,
+          name: file.name,
+        };
       }
     } catch (uploadErr) {
-      console.warn('[Supabase Storage] Fallback para armazenamento de mídia em base64:', uploadErr);
+      console.warn('[Firebase Storage] Fallback para armazenamento de mídia comprimida:', uploadErr);
     }
 
-    // 3. Fallback transparente para Data URL
     const fallbackUrl = await fileToDataUrl(compressedBlob);
     if (onProgress) onProgress(100);
 
@@ -133,7 +123,7 @@ export async function uploadProjectPhoto(
       name: file.name,
     };
   } catch (error: any) {
-    console.warn('[Storage Error]:', error?.message || error);
+    console.warn('[Firebase Storage Error]:', error?.message || error);
     const dataUrl = await fileToDataUrl(file);
     return {
       url: dataUrl,

@@ -52,7 +52,19 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { VideoExplainerModal } from './components/VideoExplainerModal';
 import { RetencaoProDashboard } from './components/RetencaoProDashboard';
 import { CheckCircle2, Info, X, ShieldCheck, AlertTriangle } from 'lucide-react';
-import { subscribeToAuthState, signOutSupabase } from './lib/supabaseAuth';
+import { subscribeToAuthState, signOutFirebase } from './lib/firebaseAuth';
+import { auth } from './lib/firebaseClient';
+import {
+  getProjects as getFirestoreProjects,
+  upsertProjectInFirestore,
+  getWorkspacesFromFirestore,
+  upsertWorkspaceInFirestore,
+  deleteWorkspaceInFirestore,
+  getSupportAlertsFromFirestore,
+  createSupportAlertInFirestore,
+  dismissSupportAlertInFirestore,
+  subscribeToSupportAlerts,
+} from './services/projectDatabaseService';
 import { onFrontendValidationBlocked } from './utils/fetchMiddleware';
 import { validateDateFormat, validateFinancialValue, validateInstallmentsArray } from './utils/apiValidator';
 
@@ -219,6 +231,8 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>(getInitialProjectIdFromUrl);
   const [activeView, setActiveView] = useState<ActiveView>(parseCurrentUrlView);
   const [isLoading, setIsLoading] = useState(true);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
 
   // User Authentication State - Initialized from localStorage or null (guest/visitor)
   // User Authentication State - Initialized from localStorage or default admin
@@ -743,6 +757,16 @@ export default function App() {
     try {
       const email = (overrideEmail || currentUser?.email || '').toLowerCase().trim();
       const wsId = currentWorkspaceId || 'ws-matriz';
+      let mergedWorkspaces: Workspace[] = [];
+
+      if (auth.currentUser?.uid) {
+        try {
+          mergedWorkspaces = await getWorkspacesFromFirestore();
+        } catch (fsErr) {
+          console.warn('[Firestore Workspaces Notice]:', fsErr);
+        }
+      }
+
       const queryParam = email ? `?userEmail=${encodeURIComponent(email)}&workspaceId=${encodeURIComponent(wsId)}` : `?workspaceId=${encodeURIComponent(wsId)}`;
       const res = await fetch(`/api/workspaces${queryParam}`, {
         headers: { 
@@ -753,14 +777,21 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
-          setWorkspaces(data);
-          if (!data.some(w => w.id === currentWorkspaceId)) {
-            const fallbackId = data[0].id;
-            setCurrentWorkspaceId(fallbackId);
-            try {
-              localStorage.setItem('bomprojeto_current_workspace_id', fallbackId);
-            } catch (e) {}
-          }
+          const byId = new Map<string, Workspace>();
+          for (const w of data) byId.set(w.id, w);
+          for (const fw of mergedWorkspaces) byId.set(fw.id, fw);
+          mergedWorkspaces = Array.from(byId.values());
+        }
+      }
+
+      if (mergedWorkspaces.length > 0) {
+        setWorkspaces(mergedWorkspaces);
+        if (!mergedWorkspaces.some(w => w.id === currentWorkspaceId)) {
+          const fallbackId = mergedWorkspaces[0].id;
+          setCurrentWorkspaceId(fallbackId);
+          try {
+            localStorage.setItem('bomprojeto_current_workspace_id', fallbackId);
+          } catch (e) {}
         }
       }
     } catch (e) {
@@ -812,6 +843,9 @@ export default function App() {
       });
       if (res.ok) {
         const newWs = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertWorkspaceInFirestore(newWs).catch(err => console.warn('[Firestore Workspace Save Notice]:', err));
+        }
         setWorkspaces(prev => [...prev, newWs]);
         setCurrentWorkspaceId(newWs.id);
         try {
@@ -837,6 +871,9 @@ export default function App() {
         method: 'DELETE'
       });
       if (res.ok) {
+        if (auth.currentUser?.uid) {
+          deleteWorkspaceInFirestore(workspaceId).catch(err => console.warn('[Firestore Workspace Delete Notice]:', err));
+        }
         setWorkspaces(prev => prev.filter(w => w.id !== workspaceId));
         if (currentWorkspaceId === workspaceId) {
           const fallback = 'ws-matriz';
@@ -1050,6 +1087,16 @@ export default function App() {
     try {
       const email = (overrideEmail || currentUser?.email || '').toLowerCase().trim();
       const wsId = currentWorkspaceId || 'ws-matriz';
+      let mergedAlerts: SupportAlert[] = [];
+
+      if (auth.currentUser?.uid) {
+        try {
+          mergedAlerts = await getSupportAlertsFromFirestore();
+        } catch (fsErr) {
+          console.warn('[Firestore Support Alerts Notice]:', fsErr);
+        }
+      }
+
       const queryParam = email ? `?userEmail=${encodeURIComponent(email)}&workspaceId=${encodeURIComponent(wsId)}` : `?workspaceId=${encodeURIComponent(wsId)}`;
       const res = await fetch(`/api/support-alerts${queryParam}`, {
         headers: { 
@@ -1059,8 +1106,14 @@ export default function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        setSupportAlerts(Array.isArray(data) ? data : []);
+        if (Array.isArray(data)) {
+          const byId = new Map<string, SupportAlert>();
+          for (const a of data) byId.set(a.id, a);
+          for (const fa of mergedAlerts) byId.set(fa.id, fa);
+          mergedAlerts = Array.from(byId.values());
+        }
       }
+      setSupportAlerts(mergedAlerts);
     } catch (e) {
       console.warn('Error fetching support alerts:', e);
     }
@@ -1119,6 +1172,9 @@ export default function App() {
     showToast(`🚨 Alerta no Bom Projeto: "${alertMsg}" de ${project.clientName}!`, 'info');
 
     try {
+      if (auth.currentUser?.uid) {
+        createSupportAlertInFirestore(newAlert).catch(err => console.warn('[Firestore Alert Create Notice]:', err));
+      }
       await fetch(`/api/projects/${project.id}/support-request`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1133,6 +1189,9 @@ export default function App() {
     setSupportAlerts(prev => prev.filter(a => a.id !== alertId));
     showToast('Alerta de suporte resolvido com sucesso.', 'success');
     try {
+      if (auth.currentUser?.uid) {
+        dismissSupportAlertInFirestore(alertId).catch(err => console.warn('[Firestore Alert Dismiss Notice]:', err));
+      }
       await fetch(`/api/support-alerts/${alertId}`, { method: 'DELETE' });
     } catch (e) {
       console.error('Error dismissing support alert', e);
@@ -1183,6 +1242,18 @@ export default function App() {
         return;
       }
 
+      let firestoreProjects: Project[] = [];
+      if (auth.currentUser?.uid) {
+        try {
+          const fsResult = await getFirestoreProjects({ limit: 100 });
+          if (fsResult.data) {
+            firestoreProjects = fsResult.data;
+          }
+        } catch (fsErr) {
+          console.warn('[Firestore Projects Read Notice]:', fsErr);
+        }
+      }
+
       // Passa workspaceId=all para carregar todos os projetos da empresa e permitir alternância de filtros
       const queryParam = `?userEmail=${encodeURIComponent(email)}&workspaceId=all`;
       const res = await fetch(`/api/projects${queryParam}`, {
@@ -1191,31 +1262,38 @@ export default function App() {
           'x-workspace-id': 'all'
         }
       });
-      if (res.ok) {
-        const data: Project[] = await res.json();
-        if (Array.isArray(data)) {
-          setProjects(data);
-          try {
-            if (data.length > 0) {
-              localStorage.setItem(`bomprojeto_cached_projects_${email}`, JSON.stringify(data));
-            } else {
-              localStorage.removeItem(`bomprojeto_cached_projects_${email}`);
-              localStorage.removeItem('bomprojeto_cached_projects');
-            }
-          } catch {}
 
-          const targetId = getInitialProjectIdFromUrl();
-          const found = data.find(p => p.id === targetId || p.code.toLowerCase() === targetId.toLowerCase());
-          if (found) {
-            setSelectedProjectId(found.id);
-          } else if (data.length > 0) {
-            if (!data.some(p => p.id === selectedProjectId)) {
-              setSelectedProjectId(data[0].id);
-            }
-          } else {
-            setSelectedProjectId('');
-          }
+      let mergedProjects: Project[] = firestoreProjects;
+      if (res.ok) {
+        const apiData: Project[] = await res.json();
+        if (Array.isArray(apiData)) {
+          const byId = new Map<string, Project>();
+          for (const p of apiData) byId.set(p.id, p);
+          for (const fp of firestoreProjects) byId.set(fp.id, fp);
+          mergedProjects = Array.from(byId.values());
         }
+      }
+
+      setProjects(mergedProjects);
+      try {
+        if (mergedProjects.length > 0) {
+          localStorage.setItem(`bomprojeto_cached_projects_${email}`, JSON.stringify(mergedProjects));
+        } else {
+          localStorage.removeItem(`bomprojeto_cached_projects_${email}`);
+          localStorage.removeItem('bomprojeto_cached_projects');
+        }
+      } catch {}
+
+      const targetId = getInitialProjectIdFromUrl();
+      const found = mergedProjects.find(p => p.id === targetId || p.code.toLowerCase() === targetId.toLowerCase());
+      if (found) {
+        setSelectedProjectId(found.id);
+      } else if (mergedProjects.length > 0) {
+        if (!mergedProjects.some(p => p.id === selectedProjectId)) {
+          setSelectedProjectId(mergedProjects[0].id);
+        }
+      } else {
+        setSelectedProjectId('');
       }
     } catch (err) {
       console.error('Error fetching projects:', err);
@@ -1225,30 +1303,33 @@ export default function App() {
     }
   };
 
-  // Synchronize Supabase Auth state
+  // Synchronize Firebase Auth state
   useEffect(() => {
-    const unsubscribe = subscribeToAuthState((sbUser) => {
-      if (sbUser && sbUser.email) {
-        const userEmail = sbUser.email.trim().toLowerCase();
+    const unsubscribe = subscribeToAuthState((fbProfile, fbUser) => {
+      setFirebaseAuthReady(true);
+      setFirebaseUid(fbUser?.uid || null);
+
+      if (fbProfile && fbProfile.email) {
+        const userEmail = fbProfile.email.trim().toLowerCase();
         const isOwner = userEmail === SAAS_OWNER_EMAIL.toLowerCase();
 
         setCurrentUser(prev => {
           // Se a conta for diferente do usuário anterior, descarta qualquer estado ou role anterior
           const isSameUser = prev?.email?.toLowerCase().trim() === userEmail;
-          const assignedRole = isOwner ? 'admin' : (isSameUser && prev?.role && prev.role !== 'admin' ? prev.role : (sbUser.role || 'media_buyer'));
+          const assignedRole = isOwner ? 'admin' : (isSameUser && prev?.role && prev.role !== 'admin' ? prev.role : (fbProfile.role || 'media_buyer'));
 
           const updated: UserProfile = {
-            id: sbUser.id,
-            name: sbUser.name || (isSameUser ? prev?.name : (isOwner ? 'Henrique Ferraz' : 'Usuário')) || 'Usuário',
+            id: fbProfile.id,
+            name: fbProfile.name || (isSameUser ? prev?.name : (isOwner ? 'Henrique Ferraz' : 'Usuário')) || 'Usuário',
             email: userEmail,
             role: assignedRole,
-            teamRole: isOwner ? 'admin' : (sbUser.teamRole || 'ceo'),
-            workshopName: (isSameUser && prev?.workshopName ? prev.workshopName : (sbUser.workshopName || (isOwner ? 'Nexus Performance & Automações' : ''))),
+            teamRole: isOwner ? 'admin' : (fbProfile.teamRole || 'ceo'),
+            workshopName: (isSameUser && prev?.workshopName ? prev.workshopName : (fbProfile.workshopName || (isOwner ? 'Nexus Performance & Automações' : ''))),
             projectCode: isSameUser ? prev?.projectCode : undefined,
-            avatarUrl: sbUser.avatarUrl || (isSameUser ? prev?.avatarUrl : undefined),
-            plan: isOwner ? 'escala' : (sbUser.plan || prev?.plan || 'free'),
-            pixKey: sbUser.pixKey || (isSameUser ? prev?.pixKey : '') || '',
-            pixKeyType: sbUser.pixKeyType || prev?.pixKeyType
+            avatarUrl: fbProfile.avatarUrl || (isSameUser ? prev?.avatarUrl : undefined),
+            plan: isOwner ? 'escala' : (fbProfile.plan || prev?.plan || 'free'),
+            pixKey: fbProfile.pixKey || (isSameUser ? prev?.pixKey : '') || '',
+            pixKeyType: fbProfile.pixKeyType || prev?.pixKeyType
           };
           try {
             localStorage.setItem('bomprojeto_user', JSON.stringify(updated));
@@ -1265,7 +1346,7 @@ export default function App() {
           // Mantém a lista de membros do time pertencente exclusivamente ao usuário logado
           setTeamMembers([
             {
-              id: `tm-${sbUser.id}`,
+              id: `tm-${fbProfile.id}`,
               name: updated.name,
               email: userEmail,
               role: isOwner ? 'admin' : 'ceo',
@@ -1295,12 +1376,6 @@ export default function App() {
           showToast('Bem-vindo, Henrique Ferraz! Autenticado com sucesso como Administrador com Acesso Total.', 'success');
         }
 
-        try {
-          if (window.location.hash.includes('access_token') || window.location.search.includes('code=')) {
-            window.history.replaceState(null, '', isOwner ? '/#admin' : '/#painel');
-          }
-        } catch {}
-
         // Sincroniza dados do tenant imediatamente para o usuário logado
         fetchProjects(userEmail);
         fetchWorkspaces(userEmail);
@@ -1310,14 +1385,26 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Synchronize and isolate tenant data whenever user email or active workspace changes
+  // Live Firestore support alerts listener (gated on Firebase auth readiness & uid)
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseUid) return;
+    const unsubscribe = subscribeToSupportAlerts((newAlert) => {
+      setSupportAlerts(prev => {
+        if (prev.some(a => a.id === newAlert.id)) return prev;
+        return [newAlert, ...prev];
+      });
+    });
+    return unsubscribe;
+  }, [firebaseAuthReady, firebaseUid]);
+
+  // Synchronize and isolate tenant data whenever user email, uid or active workspace changes
   useEffect(() => {
     if (currentUser?.email) {
       fetchProjects(currentUser.email);
       fetchWorkspaces(currentUser.email);
       fetchSupportAlerts(currentUser.email);
     }
-  }, [currentUser?.email, currentWorkspaceId]);
+  }, [currentUser?.email, currentWorkspaceId, firebaseUid]);
 
   // Listener para capturar bloqueios disparados pelo middleware de fetch no frontend
   useEffect(() => {
@@ -1371,10 +1458,11 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
-      await signOutSupabase();
+      await signOutFirebase();
     } catch (e) {
-      console.warn('Supabase logout notice:', e);
+      console.warn('Firebase logout notice:', e);
     }
+    setFirebaseUid(null);
     setCurrentUser(null);
     setProjects([]);
     setSupportAlerts([]);
@@ -1453,6 +1541,9 @@ export default function App() {
       });
       if (res.ok) {
         const newProj = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(newProj).catch(err => console.warn('[Firestore Project Create Notice]:', err));
+        }
         setProjects(prev => {
           const next = [newProj, ...prev.filter(p => p.id !== newProj.id)];
           try {
@@ -1498,6 +1589,9 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Advance Stage Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast(`Etapa avançada por ${authorName}: ${updated.currentStage}`, 'success');
       }
@@ -1514,6 +1608,9 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Regress Stage Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast(`Etapa retrocedida para: ${updated.currentStage}`, 'info');
       }
@@ -1543,6 +1640,9 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Complete Project Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast(`🎉 Projeto ${updated.code} formalmente concluído por ${authorName} com termo de garantia ativado!`, 'success');
       }
@@ -1567,14 +1667,21 @@ export default function App() {
           status: 'excluido',
           isDeleted: true
         };
-        setProjects(prev => prev.map(p => p.id === projectId ? {
-          ...p,
-          ...updated,
-          status: 'excluido',
-          isDeleted: true,
-          deletedAt: updated.deletedAt || new Date().toISOString(),
-          deletedBy: currentUser?.email || 'Administrador'
-        } : p));
+        setProjects(prev => prev.map(p => {
+          if (p.id !== projectId) return p;
+          const nextProj: Project = {
+            ...p,
+            ...updated,
+            status: 'excluido',
+            isDeleted: true,
+            deletedAt: updated.deletedAt || new Date().toISOString(),
+            deletedBy: currentUser?.email || 'Administrador'
+          };
+          if (auth.currentUser?.uid) {
+            upsertProjectInFirestore(nextProj).catch(err => console.warn('[Firestore Delete Project Notice]:', err));
+          }
+          return nextProj;
+        }));
         showToast('Projeto movido para a Aba de Exclusão com sucesso!', 'success');
         return true;
       } else {
@@ -1601,11 +1708,16 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         const restored = data.project;
-        setProjects(prev => prev.map(p => p.id === projectId ? (restored ? { ...p, ...restored, isDeleted: false } : {
-          ...p,
-          status: p.previousStatus || 'em_andamento',
-          isDeleted: false
-        }) : p));
+        setProjects(prev => prev.map(p => {
+          if (p.id !== projectId) return p;
+          const nextProj: Project = restored
+            ? { ...p, ...restored, isDeleted: false }
+            : { ...p, status: p.previousStatus || 'em_andamento', isDeleted: false };
+          if (auth.currentUser?.uid) {
+            upsertProjectInFirestore(nextProj).catch(err => console.warn('[Firestore Restore Project Notice]:', err));
+          }
+          return nextProj;
+        }));
         showToast('Projeto restaurado com sucesso!', 'success');
         return true;
       } else {
@@ -1643,6 +1755,9 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Update Budget Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast('Orçamento e cronograma de parcelas atualizados com sucesso!', 'success');
       } else {
@@ -1678,6 +1793,9 @@ export default function App() {
       });
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Installment Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast(`Parcela #${installmentNumber} atualizada com sucesso!`, 'success');
       }
@@ -1715,6 +1833,9 @@ export default function App() {
 
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Pix Key Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updated : p));
         showToast('Chave Pix deste cliente salva com sucesso!', 'success');
       }
@@ -1774,6 +1895,9 @@ export default function App() {
 
       if (res.ok) {
         const updated = await res.json();
+        if (auth.currentUser?.uid) {
+          upsertProjectInFirestore(updated).catch(err => console.warn('[Firestore Update Project Notice]:', err));
+        }
         setProjects(prev => prev.map(p => (p.id === projectId || p.code === projectId) ? updated : p));
         showToast('Dados e status do projeto atualizados com sucesso!', 'success');
       } else {
@@ -1822,6 +1946,9 @@ export default function App() {
       });
       if (res.ok) {
         const { project: updatedProj } = await res.json();
+        if (auth.currentUser?.uid && updatedProj) {
+          upsertProjectInFirestore(updatedProj).catch(err => console.warn('[Firestore Add Update Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updatedProj : p));
         showToast(`Registro de atualização publicado por ${authorName}!`, 'success');
       }
@@ -1838,6 +1965,9 @@ export default function App() {
       });
       if (res.ok) {
         const { project: updatedProj } = await res.json();
+        if (auth.currentUser?.uid && updatedProj) {
+          upsertProjectInFirestore(updatedProj).catch(err => console.warn('[Firestore Delete Update Notice]:', err));
+        }
         setProjects(prev => prev.map(p => p.id === projectId ? updatedProj : p));
         showToast('Registro de atualização removido com sucesso!', 'info');
       }
@@ -1878,6 +2008,9 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (data.project) {
+          if (auth.currentUser?.uid) {
+            upsertProjectInFirestore(data.project).catch(err => console.warn('[Firestore AI Alert Notice]:', err));
+          }
           setProjects(prev => prev.map(p => p.id === projectId ? data.project : p));
         } else {
           fetchProjects();
