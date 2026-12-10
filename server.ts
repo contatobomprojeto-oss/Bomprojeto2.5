@@ -92,6 +92,8 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 // High performance Gzip compression on all responses
 app.use(compression());
 
+// Firebase Auth handler servido no proprio dominio (authDomain = bomprojeto.com)
+app.use(['/__/auth', '/__/firebase'], async (req, res) => { if (req.method !== 'GET' && req.method !== 'HEAD') { res.status(405).end(); return; } try { const upstream = await fetch('https://perfil-otimizado.firebaseapp.com' + req.originalUrl, { redirect: 'manual' }); res.status(upstream.status); const ct = upstream.headers.get('content-type'); if (ct) res.setHeader('Content-Type', ct); res.setHeader('Cache-Control', 'public, max-age=300'); res.send(Buffer.from(await upstream.arrayBuffer())); } catch (err) { console.error('[Firebase auth proxy]', err); res.status(502).end(); } });
 // Security Headers (compatible with AI Studio iFrame)
 app.disable('x-powered-by');
 app.use((req, res, next) => {
