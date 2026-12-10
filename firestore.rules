@@ -417,33 +417,23 @@ service cloud.firestore {
         isValidProject(incoming(), projectId) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
+        incoming().ownerEmail == existing().ownerEmail &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
-            existing().status != 'concluido' &&
-            (
-              // Action 1: Stage & progress update
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'currentStage', 'progressPercent', 'stages', 'updates',
-                'lastInteractionText', 'lastInteractionDate', 'lastInteractionType',
-                'daysWithoutUpdate', 'needsAttention', 'updatedAt'
-              ]) ||
-              // Action 2: Financial & Pix schedule update
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'totalValue', 'installments', 'pixKey', 'pixKeyType',
-                'billingNotificationsEnabled', 'updatedAt'
-              ]) ||
-              // Action 3: Details, documents & soft delete / restore
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'clientName', 'clientPhone', 'title', 'category', 'workspaceId',
-                'workspaceName', 'deliveryDate', 'contractDate', 'roomDetails',
-                'documents', 'isDeleted', 'deletedAt', 'deletedBy',
-                'previousStatus', 'status', 'updatedAt'
-              ])
-            )
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'workspaceId', 'workspaceName', 'code', 'clientName', 'clientPhone',
+              'title', 'category', 'templateId', 'industrySector', 'unit', 'status',
+              'isDeleted', 'deletedAt', 'deletedBy', 'previousStatus', 'currentStage',
+              'progressPercent', 'deliveryDate', 'contractDate', 'totalValue',
+              'pixKey', 'pixKeyType', 'billingNotificationsEnabled',
+              'lastInteractionText', 'lastInteractionDate', 'lastInteractionType',
+              'daysWithoutUpdate', 'needsAttention', 'installments', 'stages',
+              'updates', 'documents', 'roomDetails', 'updatedAt'
+            ])
           )
         );
 

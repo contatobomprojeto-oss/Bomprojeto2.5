@@ -20,6 +20,7 @@ interface LoginModalProps {
   onLoginSuccess: (user: UserProfile, redirectView: ActiveView) => void;
   onSelectView?: (view: ActiveView) => void;
   onOpenVideoModal?: () => void;
+  initialError?: string;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -27,7 +28,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   onLoginSuccess,
   onSelectView,
-  onOpenVideoModal
+  onOpenVideoModal,
+  initialError = ''
 }) => {
   const [activeTab, setActiveTab] = useState<'gestor' | 'client'>('gestor');
 
@@ -36,7 +38,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [clientPhone, setClientPhone] = useState('(11) 98841-2099');
 
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState(initialError);
+
+  React.useEffect(() => {
+    if (isOpen && initialError) {
+      setErrorMsg(initialError);
+    } else if (!isOpen) {
+      setErrorMsg('');
+    }
+  }, [isOpen, initialError]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -194,7 +204,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <span>Autenticação Oficial Google</span>
                 </span>
                 <p className="text-xs text-slate-600 pt-1">
-                  Entre com sua conta Google. Gestores, media buyers e administradores são reconhecidos automaticamente pelo seu e-mail.
+                  Conecte sua Conta Google em 1 clique para criar seu espaço gratuito e acompanhar seus projetos em tempo real.
                 </p>
               </div>
 
@@ -228,7 +238,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </div>
                   <div className="flex items-start gap-2">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <span>Permissões de Administrador concedidas automaticamente ao perfil autorizado.</span>
+                    <span>Cada visitante acessa seu próprio painel isolado e gratuito na hora.</span>
                   </div>
                 </div>
               </div>

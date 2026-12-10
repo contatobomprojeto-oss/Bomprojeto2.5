@@ -34,41 +34,54 @@ export type FirebaseSession = {
   emailVerified: boolean;
 };
 
+function resolveFirebaseEmail(fbUser: User): string {
+  const direct = (fbUser.email || '').trim().toLowerCase();
+  if (direct) return direct;
+  const fromProvider = fbUser.providerData?.find((p) => Boolean(p?.email))?.email || '';
+  return fromProvider.trim().toLowerCase();
+}
+
+function consumePendingRole(): UserProfile['role'] | null {
+  try {
+    if (typeof window !== 'undefined') {
+      const pendingRole = localStorage.getItem('bomprojeto_pending_role');
+      if (pendingRole) {
+        localStorage.removeItem('bomprojeto_pending_role');
+        if (pendingRole === 'gestor' || pendingRole === 'media_buyer' || pendingRole === 'client') {
+          return pendingRole;
+        }
+      }
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Converte um usuário do Firebase Auth + documento do Firestore em UserProfile.
  * Mantém isolamento estrito: apenas SAAS_OWNER_EMAIL recebe privilégios de admin.
  */
 export function mapFirebaseUserToProfile(
   fbUser: User,
-  extraProfileData?: Partial<UserProfile> & { activeTenantId?: string; onboardingStatus?: string }
+  extraProfileData?: Partial<UserProfile> & { activeTenantId?: string; onboardingStatus?: string },
+  explicitPendingRole?: UserProfile['role'] | null
 ): UserProfile {
-  const email = (fbUser.email || '').trim().toLowerCase();
+  const email = resolveFirebaseEmail(fbUser);
   const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
 
-  const emailUsername = email.split('@')[0] || 'Usuário';
+  const emailUsername = email.split('@')[0] || 'Visitante';
   const defaultClientName = emailUsername.charAt(0).toUpperCase() + emailUsername.slice(1);
-
-  let pendingRole: string | null = null;
-  try {
-    if (typeof window !== 'undefined') {
-      pendingRole = localStorage.getItem('bomprojeto_pending_role');
-      if (pendingRole) {
-        localStorage.removeItem('bomprojeto_pending_role');
-      }
-    }
-  } catch {}
 
   const validRoles: UserProfile['role'][] = ['admin', 'gestor', 'media_buyer', 'client'];
   const rawRole = isOwner
     ? 'admin'
-    : extraProfileData?.role || pendingRole || 'media_buyer';
+    : extraProfileData?.role || explicitPendingRole || 'gestor';
 
   const assignedRole: UserProfile['role'] = validRoles.includes(rawRole as any)
     ? (rawRole as UserProfile['role'])
-    : 'media_buyer';
+    : 'gestor';
 
   // Impede que qualquer usuário não-proprietário receba role 'admin'
-  const safeRole: UserProfile['role'] = !isOwner && assignedRole === 'admin' ? 'media_buyer' : assignedRole;
+  const safeRole: UserProfile['role'] = !isOwner && assignedRole === 'admin' ? 'gestor' : assignedRole;
 
   return {
     id: fbUser.uid,
@@ -89,80 +102,98 @@ export function mapFirebaseUserToProfile(
   };
 }
 
+type SyncUserResult = {
+  profile: UserProfile;
+  onboardingStatus: 'pending_onboarding' | 'active';
+  activeTenantId?: string;
+};
+
+// Evita race condition quando signInWithGoogle() e onAuthStateChanged disparam simultaneamente para um novo visitante
+const inFlightUserSync = new Map<string, Promise<SyncUserResult>>();
+
 /**
  * Garante que o documento do usuário exista em /users/{uid} no Firestore
  * seguindo estritamente as regras de segurança e o blueprint.
  */
-export async function syncUserProfileInFirestore(
-  fbUser: User
-): Promise<{
-  profile: UserProfile;
-  onboardingStatus: 'pending_onboarding' | 'active';
-  activeTenantId?: string;
-}> {
+export async function syncUserProfileInFirestore(fbUser: User): Promise<SyncUserResult> {
   const uid = fbUser.uid;
-  const email = (fbUser.email || '').trim().toLowerCase();
-  const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
-  const userPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
-
-  let existingData: Record<string, any> | null = null;
-
-  try {
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      existingData = snap.data();
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
+  const existingSync = inFlightUserSync.get(uid);
+  if (existingSync) {
+    return existingSync;
   }
 
-  if (existingData) {
-    // Atualiza avatar ou nome somente se necessário, mantendo os campos imutáveis intactos
-    const mapped = mapFirebaseUserToProfile(fbUser, existingData as Partial<UserProfile>);
-    const onboardingStatus: 'pending_onboarding' | 'active' =
-      isOwner || existingData.onboardingStatus === 'active'
-        ? 'active'
-        : 'pending_onboarding';
+  const syncPromise = (async (): Promise<SyncUserResult> => {
+    const email = resolveFirebaseEmail(fbUser);
+    const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
+    const userPath = `users/${uid}`;
+    const userRef = doc(db, 'users', uid);
+
+    let existingData: Record<string, any> | null = null;
+
+    try {
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        existingData = snap.data();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+
+    if (existingData) {
+      consumePendingRole();
+      const mapped = mapFirebaseUserToProfile(fbUser, existingData as Partial<UserProfile>);
+      const onboardingStatus: 'pending_onboarding' | 'active' =
+        isOwner || existingData.onboardingStatus === 'active'
+          ? 'active'
+          : 'pending_onboarding';
+
+      return {
+        profile: mapped,
+        onboardingStatus,
+        activeTenantId: existingData.activeTenantId,
+      };
+    }
+
+    // Novo visitante autenticado -> cria perfil inicial isolado no Firestore
+    const pendingRole = consumePendingRole();
+    const mappedNew = mapFirebaseUserToProfile(fbUser, undefined, pendingRole);
+    const initialOnboarding: 'pending_onboarding' | 'active' = isOwner
+      ? 'active'
+      : 'pending_onboarding';
+
+    const newDocPayload = stripUndefined({
+      uid,
+      name: clampStr(mappedNew.name || 'Visitante', 120),
+      email: clampStr(email, 180),
+      role: mappedNew.role,
+      teamRole: mappedNew.teamRole,
+      workshopName: mappedNew.workshopName ? clampStr(mappedNew.workshopName, 150) : undefined,
+      phone: mappedNew.phone ? clampStr(mappedNew.phone, 40) : undefined,
+      avatarUrl: mappedNew.avatarUrl ? clampStr(mappedNew.avatarUrl, 500) : undefined,
+      plan: isOwner ? 'escala' : 'free',
+      onboardingStatus: initialOnboarding,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await setDoc(userRef, newDocPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
 
     return {
-      profile: mapped,
-      onboardingStatus,
-      activeTenantId: existingData.activeTenantId,
+      profile: mappedNew,
+      onboardingStatus: initialOnboarding,
     };
-  }
+  })();
 
-  // Novo usuário autenticado -> cria perfil inicial no Firestore
-  const mappedNew = mapFirebaseUserToProfile(fbUser);
-  const initialOnboarding: 'pending_onboarding' | 'active' = isOwner
-    ? 'active'
-    : 'pending_onboarding';
-
-  const newDocPayload = stripUndefined({
-    uid,
-    name: clampStr(mappedNew.name || 'Usuário', 120),
-    email: clampStr(email, 180),
-    role: mappedNew.role,
-    teamRole: mappedNew.teamRole,
-    workshopName: mappedNew.workshopName ? clampStr(mappedNew.workshopName, 150) : undefined,
-    phone: mappedNew.phone ? clampStr(mappedNew.phone, 40) : undefined,
-    avatarUrl: mappedNew.avatarUrl ? clampStr(mappedNew.avatarUrl, 500) : undefined,
-    plan: isOwner ? 'escala' : 'free',
-    onboardingStatus: initialOnboarding,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
+  inFlightUserSync.set(uid, syncPromise);
   try {
-    await setDoc(userRef, newDocPayload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, userPath);
+    return await syncPromise;
+  } finally {
+    inFlightUserSync.delete(uid);
   }
-
-  return {
-    profile: mappedNew,
-    onboardingStatus: initialOnboarding,
-  };
 }
 
 /**
@@ -200,7 +231,7 @@ export async function completeUserOnboardingInFirestore(
   companyName: string
 ): Promise<{ tenantId: string; tenantName: string; tenantSlug: string }> {
   const uid = fbUser.uid;
-  const email = (fbUser.email || '').trim().toLowerCase();
+  const email = resolveFirebaseEmail(fbUser);
   const isOwner = email === SAAS_OWNER_EMAIL.toLowerCase();
   const safeName = clampStr(companyName.trim() || 'Minha Empresa', 120);
   const tenantId = sanitizeFirestoreId(`tenant-${uid.slice(0, 18)}-${Date.now().toString(36)}`);
@@ -260,8 +291,10 @@ export async function signInWithGoogle(): Promise<UserProfile> {
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const fbUser = result.user;
-    if (!fbUser || !fbUser.email) {
-      throw new Error('Não foi possível obter os dados da sua Conta Google.');
+    const resolvedEmail = fbUser ? resolveFirebaseEmail(fbUser) : '';
+
+    if (!fbUser || !resolvedEmail) {
+      throw new Error('Não foi possível obter o e-mail da sua Conta Google.');
     }
 
     const { profile } = await syncUserProfileInFirestore(fbUser);
@@ -269,13 +302,32 @@ export async function signInWithGoogle(): Promise<UserProfile> {
   } catch (err: any) {
     const code = err?.code || '';
     if (code === 'auth/popup-blocked') {
-      throw new Error('O bloqueador de pop-ups impediu a abertura do login do Google. Permita pop-ups para este site e tente novamente.');
+      throw new Error(
+        'O bloqueador de pop-ups impediu a abertura do login do Google. Permita pop-ups para este site e tente novamente.'
+      );
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new Error('Login com Google cancelado antes da conclusão.');
     }
     if (code === 'auth/unauthorized-domain') {
-      throw new Error('Domínio não autorizado no Firebase Authentication. Adicione este domínio em Authentication > Settings > Authorized domains.');
+      throw new Error(
+        'Domínio não autorizado no Firebase Authentication. Adicione este domínio em Authentication > Settings > Authorized domains.'
+      );
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'O login com Google não está habilitado no Firebase Authentication deste projeto.'
+      );
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error(
+        'Falha de conexão com os servidores do Google. Verifique sua internet e tente novamente.'
+      );
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      throw new Error(
+        'Já existe uma conta cadastrada com este e-mail usando outro método de acesso.'
+      );
     }
     throw new Error(err?.message || 'Erro ao autenticar com o Google via Firebase.');
   }

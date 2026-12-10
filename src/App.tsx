@@ -52,7 +52,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { VideoExplainerModal } from './components/VideoExplainerModal';
 import { RetencaoProDashboard } from './components/RetencaoProDashboard';
 import { CheckCircle2, Info, X, ShieldCheck, AlertTriangle } from 'lucide-react';
-import { subscribeToAuthState, signOutFirebase } from './lib/firebaseAuth';
+import { subscribeToAuthState, signOutFirebase, signInWithGoogle } from './lib/firebaseAuth';
 import { auth } from './lib/firebaseClient';
 import {
   getProjects as getFirestoreProjects,
@@ -272,6 +272,8 @@ export default function App() {
   // Modals state
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
+  const [loginModalInitialError, setLoginModalInitialError] = useState('');
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isClientsModalOpen, setIsClientsModalOpen] = useState(false);
@@ -757,11 +759,13 @@ export default function App() {
     try {
       const email = (overrideEmail || currentUser?.email || '').toLowerCase().trim();
       const wsId = currentWorkspaceId || 'ws-matriz';
+      let firestoreWorkspaces: Workspace[] = [];
       let mergedWorkspaces: Workspace[] = [];
 
       if (auth.currentUser?.uid) {
         try {
-          mergedWorkspaces = await getWorkspacesFromFirestore();
+          firestoreWorkspaces = await getWorkspacesFromFirestore();
+          mergedWorkspaces = firestoreWorkspaces;
         } catch (fsErr) {
           console.warn('[Firestore Workspaces Notice]:', fsErr);
         }
@@ -779,8 +783,15 @@ export default function App() {
         if (Array.isArray(data) && data.length > 0) {
           const byId = new Map<string, Workspace>();
           for (const w of data) byId.set(w.id, w);
-          for (const fw of mergedWorkspaces) byId.set(fw.id, fw);
+          for (const fw of firestoreWorkspaces) byId.set(fw.id, fw);
           mergedWorkspaces = Array.from(byId.values());
+
+          // Se o visitante acabou de conectar e ainda não tem workspace salvo no Firestore, sincroniza o padrão inicial
+          if (auth.currentUser?.uid && firestoreWorkspaces.length === 0 && data[0]) {
+            upsertWorkspaceInFirestore(data[0]).catch(err =>
+              console.warn('[Firestore Default Workspace Sync Notice]:', err)
+            );
+          }
         }
       }
 
@@ -1316,18 +1327,18 @@ export default function App() {
         setCurrentUser(prev => {
           // Se a conta for diferente do usuário anterior, descarta qualquer estado ou role anterior
           const isSameUser = prev?.email?.toLowerCase().trim() === userEmail;
-          const assignedRole = isOwner ? 'admin' : (isSameUser && prev?.role && prev.role !== 'admin' ? prev.role : (fbProfile.role || 'media_buyer'));
+          const assignedRole = isOwner ? 'admin' : (isSameUser && prev?.role && prev.role !== 'admin' ? prev.role : (fbProfile.role || 'gestor'));
 
           const updated: UserProfile = {
             id: fbProfile.id,
-            name: fbProfile.name || (isSameUser ? prev?.name : (isOwner ? 'Henrique Ferraz' : 'Usuário')) || 'Usuário',
+            name: fbProfile.name || (isSameUser ? prev?.name : (isOwner ? 'Henrique Ferraz' : 'Visitante')) || 'Visitante',
             email: userEmail,
             role: assignedRole,
-            teamRole: isOwner ? 'admin' : (fbProfile.teamRole || 'ceo'),
-            workshopName: (isSameUser && prev?.workshopName ? prev.workshopName : (fbProfile.workshopName || (isOwner ? 'Nexus Performance & Automações' : ''))),
+            teamRole: isOwner ? 'admin' : (fbProfile.teamRole && fbProfile.teamRole !== 'admin' ? fbProfile.teamRole : 'ceo'),
+            workshopName: (isSameUser && prev?.workshopName ? prev.workshopName : (fbProfile.workshopName || (isOwner ? 'Nexus Performance & Automações' : 'Minha Empresa'))),
             projectCode: isSameUser ? prev?.projectCode : undefined,
             avatarUrl: fbProfile.avatarUrl || (isSameUser ? prev?.avatarUrl : undefined),
-            plan: isOwner ? 'escala' : (fbProfile.plan || prev?.plan || 'free'),
+            plan: isOwner ? 'escala' : (fbProfile.plan || (isSameUser ? prev?.plan : 'free') || 'free'),
             pixKey: fbProfile.pixKey || (isSameUser ? prev?.pixKey : '') || '',
             pixKeyType: fbProfile.pixKeyType || prev?.pixKeyType
           };
@@ -1340,6 +1351,11 @@ export default function App() {
             setCurrentTeamRole('admin');
             try {
               localStorage.setItem('bomprojeto_current_team_role', 'admin');
+            } catch {}
+          } else {
+            setCurrentTeamRole('ceo');
+            try {
+              localStorage.setItem('bomprojeto_current_team_role', 'ceo');
             } catch {}
           }
 
@@ -1362,11 +1378,12 @@ export default function App() {
 
         // Quando o login for validado com sucesso, fecha o modal e direciona para a área correspondente
         setIsLoginModalOpen(false);
+        setLoginModalInitialError('');
         setActiveView(prevView => {
           if (isOwner) {
             return 'admin_dashboard';
           }
-          if (prevView === 'landing' || prevView === 'client_portal') {
+          if (prevView === 'landing' || prevView === 'client_portal' || prevView === 'admin_dashboard') {
             return 'dashboard';
           }
           return prevView;
@@ -1380,6 +1397,20 @@ export default function App() {
         fetchProjects(userEmail);
         fetchWorkspaces(userEmail);
         fetchSupportAlerts(userEmail);
+      } else if (!fbUser) {
+        // Sem sessão Firebase ativa: limpa sessões de painel em cache (mantendo consulta OS de cliente se ativa)
+        setCurrentUser(prev => {
+          if (prev && prev.role !== 'client') {
+            try {
+              localStorage.removeItem('bomprojeto_user');
+              localStorage.removeItem('bomprojeto_user_email');
+            } catch {}
+            setProjects([]);
+            setActiveView(v => (v === 'dashboard' || v === 'admin_dashboard' ? 'landing' : v));
+            return null;
+          }
+          return prev;
+        });
       }
     });
     return () => unsubscribe();
@@ -1425,12 +1456,21 @@ export default function App() {
       teamRole: 'admin',
       plan: 'escala',
       workshopName: user.workshopName || 'Gestão de Projetos Integrada'
-    } : user;
+    } : {
+      ...user,
+      role: user.role === 'admin' ? 'gestor' : user.role,
+      teamRole: user.teamRole === 'admin' ? 'ceo' : (user.teamRole || 'ceo')
+    };
 
-    if (isOwner || effectiveUser.role === 'admin') {
+    if (isOwner) {
       setCurrentTeamRole('admin');
       try {
         localStorage.setItem('bomprojeto_current_team_role', 'admin');
+      } catch {}
+    } else {
+      setCurrentTeamRole('ceo');
+      try {
+        localStorage.setItem('bomprojeto_current_team_role', 'ceo');
       } catch {}
     }
 
@@ -1445,6 +1485,7 @@ export default function App() {
     // Redireciona imediatamente para Área de Admin (se Administrador) ou Dashboard
     setActiveView(isOwner ? 'admin_dashboard' : 'dashboard');
     setIsLoginModalOpen(false);
+    setLoginModalInitialError('');
     showToast(isOwner 
       ? `Bem-vindo, ${effectiveUser.name}! Autenticado com sucesso na sua Área de Administrador.`
       : `Bem-vindo ao Dashboard, ${effectiveUser.name}!`, 'success');
@@ -1456,7 +1497,37 @@ export default function App() {
     }
   };
 
+  // Login direto de 1 clique via Google Auth para visitantes na Landing / Navbar
+  const handleDirectGoogleLogin = async (role: 'gestor' | 'client' = 'gestor') => {
+    if (isGoogleAuthLoading) return;
+    setIsGoogleAuthLoading(true);
+    setLoginModalInitialError('');
+
+    try {
+      try {
+        localStorage.setItem('bomprojeto_pending_role', role);
+      } catch {}
+
+      const userProfile = await signInWithGoogle();
+      const isOwner =
+        (userProfile.email || '').trim().toLowerCase() === SAAS_OWNER_EMAIL.toLowerCase();
+      handleLoginSuccess(userProfile, isOwner ? 'admin_dashboard' : 'dashboard');
+    } catch (err: any) {
+      const msg = err?.message || 'Erro ao conectar com a Conta Google.';
+      if (msg.toLowerCase().includes('cancelado')) {
+        showToast(msg, 'info');
+      } else {
+        setLoginModalInitialError(msg);
+        setIsLoginModalOpen(true);
+        showToast(msg, 'warning');
+      }
+    } finally {
+      setIsGoogleAuthLoading(false);
+    }
+  };
+
   const handleLogout = async () => {
+    const previousEmail = currentUser?.email?.toLowerCase().trim();
     try {
       await signOutFirebase();
     } catch (e) {
@@ -1467,20 +1538,39 @@ export default function App() {
     setProjects([]);
     setSupportAlerts([]);
     setSelectedProjectId('');
+    setCurrentTeamRole('ceo');
+    setSubscriptionPlan('free');
+    setWorkspaces([
+      {
+        id: 'ws-matriz',
+        name: 'Gestão de Projetos (Matriz)',
+        slug: 'gestao-projetos-matriz',
+        segment: 'projetos',
+        segmentLabel: 'Projetos Gerais',
+        type: 'matriz',
+        city: 'São Paulo - SP',
+        activeProjectsCount: 0,
+        createdAt: '2026-01-10'
+      }
+    ]);
+    setCurrentWorkspaceId('ws-matriz');
     try {
-      const email = currentUser?.email?.toLowerCase().trim();
       localStorage.removeItem('bomprojeto_user');
       localStorage.removeItem('bomprojeto_user_email');
       localStorage.removeItem('bomprojeto_cached_projects');
-      if (email) {
-        localStorage.removeItem(`bomprojeto_cached_projects_${email}`);
+      localStorage.removeItem('bomprojeto_plan');
+      localStorage.removeItem('bomprojeto_current_team_role');
+      localStorage.removeItem('bomprojeto_current_workspace_id');
+      localStorage.removeItem('bomprojeto_pending_role');
+      if (previousEmail) {
+        localStorage.removeItem(`bomprojeto_cached_projects_${previousEmail}`);
       }
       sessionStorage.clear();
     } catch (e) {
       console.error(e);
     }
     showToast('Você saiu da sua conta com segurança.', 'info');
-    setActiveView('landing');
+    navigateToView('landing');
   };
 
   // Handler: Select a project and switch to detail view
@@ -2426,6 +2516,8 @@ export default function App() {
             onSelectView={navigateToView}
             onOpenNewProjectModal={() => setIsNewProjectOpen(true)}
             onOpenLoginModal={handleOpenLogin}
+            onGoogleLogin={() => handleDirectGoogleLogin('gestor')}
+            isGoogleAuthLoading={isGoogleAuthLoading}
             currentUser={currentUser}
             onLogout={handleLogout}
             activeProjectCode={currentProject?.code || '#FER-204'}
@@ -2438,6 +2530,8 @@ export default function App() {
                 onSelectView={navigateToView} 
                 onOpenLoginModal={handleOpenLogin}
                 onOpenVideoModal={() => setIsVideoModalOpen(true)}
+                onGoogleLogin={() => handleDirectGoogleLogin('gestor')}
+                isGoogleAuthLoading={isGoogleAuthLoading}
               />
             )}
 
@@ -2484,9 +2578,13 @@ export default function App() {
       {isLoginModalOpen && (
         <LoginModal
           isOpen={isLoginModalOpen}
-          onClose={() => setIsLoginModalOpen(false)}
+          onClose={() => {
+            setIsLoginModalOpen(false);
+            setLoginModalInitialError('');
+          }}
           onLoginSuccess={handleLoginSuccess}
           onSelectView={navigateToView}
+          initialError={loginModalInitialError}
           onOpenVideoModal={() => {
             setIsLoginModalOpen(false);
             setIsVideoModalOpen(true);
